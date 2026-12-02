@@ -255,7 +255,14 @@ $premiumUnlocked = $trialSecondsRemaining > 0 || $hasLicenseKey;
   // the commands). Only enabled entries count.
   var STARTERS = ['Encore Radio - Start', 'Encore Radio - Play Station'];
   var STOPPERS = ['Encore Radio - Stop'];
+
+  // hs is rebuilt from scratch on every check (runCheck resets it) so the
+  // banners always reflect the CURRENT schedule, not an accumulation of past
+  // reads - the check re-runs on a timer and whenever the operator returns to
+  // this tab, so editing the FPP schedule elsewhere updates the banner without
+  // a manual page reload (a repeated point of confusion otherwise).
   var hs = { start: false, stop: false };
+  var running = false; // guard so overlapping triggers don't run concurrently
 
   function scan(items) {
     // items: schedule rows or playlist entries, each with .command/.enabled
@@ -280,34 +287,53 @@ $premiumUnlocked = $trialSecondsRemaining > 0 || $hasLicenseKey;
     }
   }
 
-  fetch('/api/schedule', { cache: 'no-store' })
-    .then(function (r) { return r.ok ? r.json() : null; })
-    .then(function (entries) {
-      if (!Array.isArray(entries)) return; // leave default banners on error
-      scan(entries); // direct Command schedule rows
-      // Collect enabled scheduled Playlists - their contents may hold the
-      // Start/Stop commands. De-duped; skipped entirely once we already have
-      // both (no point fetching playlists we don't need).
-      var names = {};
-      entries.forEach(function (e) {
-        if (e && e.enabled && e.type === 'playlist' && e.playlist) names[e.playlist] = true;
-      });
-      var list = Object.keys(names);
-      if (!list.length || (hs.start && hs.stop)) { resolve(); return; }
+  function runCheck() {
+    if (running) return;             // a check is already in flight
+    running = true;
+    hs = { start: false, stop: false }; // fresh verdict each run
+    var done = function () { running = false; };
+    fetch('/api/schedule', { cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (entries) {
+        // On an unreadable schedule, leave the banners exactly as they are
+        // (the on-load default, or whatever the last good check resolved to)
+        // rather than flipping them on a transient API hiccup.
+        if (!Array.isArray(entries)) { done(); return; }
+        scan(entries); // direct Command schedule rows
+        // Collect enabled scheduled Playlists - their contents may hold the
+        // Start/Stop commands. De-duped; skipped entirely once we already have
+        // both (no point fetching playlists we don't need).
+        var names = {};
+        entries.forEach(function (e) {
+          if (e && e.enabled && e.type === 'playlist' && e.playlist) names[e.playlist] = true;
+        });
+        var list = Object.keys(names);
+        if (!list.length || (hs.start && hs.stop)) { resolve(); done(); return; }
 
-      return Promise.all(list.map(function (name) {
-        return fetch('/api/playlist/' + encodeURIComponent(name), { cache: 'no-store' })
-          .then(function (r) { return r.ok ? r.json() : null; })
-          .then(function (pl) {
-            if (!pl) return;
-            scan(pl.leadIn);
-            scan(pl.mainPlaylist);
-            scan(pl.leadOut);
-          })
-          .catch(function () { /* a playlist we can't read - just skip it */ });
-      })).then(resolve);
-    })
-    .catch(function () { /* unreachable API: leave the default reminder up */ });
+        return Promise.all(list.map(function (name) {
+          return fetch('/api/playlist/' + encodeURIComponent(name), { cache: 'no-store' })
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (pl) {
+              if (!pl) return;
+              scan(pl.leadIn);
+              scan(pl.mainPlaylist);
+              scan(pl.leadOut);
+            })
+            .catch(function () { /* a playlist we can't read - just skip it */ });
+        })).then(function () { resolve(); done(); });
+      })
+      .catch(function () { done(); /* unreachable API: leave banners as-is */ });
+  }
+
+  runCheck();                        // on load
+  setInterval(runCheck, 60000);      // re-check every 60s while the page is open
+  // Re-check the moment the operator comes back to this tab - typically right
+  // after editing the FPP schedule in another tab - so the banner updates at
+  // once instead of on the next timer tick.
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible') runCheck();
+  });
+  window.addEventListener('focus', runCheck);
 })();
 </script>
 
