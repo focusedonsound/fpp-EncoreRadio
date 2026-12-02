@@ -19,7 +19,16 @@ set -uo pipefail
 CFG_FILE="/home/fpp/media/plugindata/fpp-EncoreRadio/encoreradio.json"
 LOG_FILE="${MEDIADIR:-/home/fpp/media}/logs/plugin-fpp-EncoreRadio.log"
 STATE_DIR="/home/fpp/media/plugins/fpp-EncoreRadio/state"
-SELF_DUCK_PCT=25
+# How far to drop OUR stream (Pandora/TuneIn/etc.) while an announcement
+# plays, on FPP 10.x where AA's own duck can't reach our sink-input. This is
+# an absolute sink-input volume, not a relative cut. Kept low (10%, ~-20 dB)
+# on purpose: the announcement plays at full on its own stream slot, and if
+# our music is still loud underneath, the two sum past 0 dBFS in FPP's mixer
+# and the hardware output clips (reported as "harsh/too loud" distortion on
+# real hardware - Sound Blaster Play! 3 on Clark). At 10% the music is a
+# faint bed with no clipping headroom problem; the spoken announcement stays
+# clear. 25% was still audibly hot over music.
+SELF_DUCK_PCT=10
 
 ts() { date '+%Y-%m-%d %H:%M:%S'; }
 log() { echo "[$(ts)] [announce] $*" >> "$LOG_FILE"; }
