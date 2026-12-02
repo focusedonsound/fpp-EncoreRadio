@@ -96,6 +96,22 @@ if [[ -n "$STATION_ID" ]]; then
     echo "autostart_station = ${STATION_ID}" >> "${PIANOBAR_HOME}/.config/pianobar/config"
 fi
 chmod 600 "${PIANOBAR_HOME}/.config/pianobar/config"
+
+# Force libao (pianobar's audio library) to use its PulseAudio driver, scoped
+# to this isolated HOME. EncoreRadio captures pianobar through a PulseAudio
+# null sink + monitor (ensure_null_sink below, then the relay), so pianobar
+# MUST output to pulse, never ALSA. FPP 10.x (PipeWire) ships
+# /etc/libao.conf with `default_driver=alsa`, which sends pianobar straight to
+# a nonexistent ALSA device - "/!\ Cannot open audio device" - and it exits
+# within seconds producing no sound, leaving the null sink idle. libao reads
+# $HOME/.libao (pianobar runs with HOME="$PIANOBAR_HOME" below), so writing it
+# here overrides the system default for pianobar ONLY and never touches FPP's
+# own libao config. PULSE_SINK at launch then routes the stream to our sink.
+# Confirmed on real hardware (Clark, FPP v2026-11): without this, pianobar
+# logs in and fetches tracks fine but no audio ever reaches the sink.
+printf 'default_driver=pulse\n' > "${PIANOBAR_HOME}/.libao"
+chmod 644 "${PIANOBAR_HOME}/.libao"
+
 # This script runs as root (FPP Command dispatch), so the file above and
 # the directories mkdir -p just created are root-owned by default - same
 # reasoning as the descriptions.json hash file in fpp_install.sh: left
