@@ -223,25 +223,35 @@ $premiumUnlocked = $trialSecondsRemaining > 0 || $hasLicenseKey;
        - both Start and Stop    -> hide both
      No manual dismiss: purely schedule-driven, and a banner reappears if the
      relevant entry is ever removed. -->
-<div id="er-schedule-reminder" class="alert alert-warning d-flex align-items-center gap-2 mb-3" role="alert">
-  <i class="fas fa-fw fa-calendar-check"></i>
-  <div>
-    <strong>Don't forget to schedule it!</strong> Encore Radio only plays
-    when something runs its commands. For hands-off after-hours music, add
-    two FPP Schedule entries: <strong>Encore Radio - Start</strong> at the
-    time it should begin, and <strong>Encore Radio - Stop</strong> at the
-    time it should end.
+<!-- NOTE: the flex layout lives on an INNER wrapper, not on the toggled outer
+     div. Bootstrap's `d-flex` is `display:flex !important`, which overrides
+     both an inline `display:none` and a JS `style.display='none'` - put on the
+     outer div it makes the banner impossible to hide (it stays visible no
+     matter what the script does). Keeping the outer div's display free of
+     !important is what lets runCheck() actually show/hide these. -->
+<div id="er-schedule-reminder" class="alert alert-warning mb-3" role="alert">
+  <div class="d-flex align-items-center gap-2">
+    <i class="fas fa-fw fa-calendar-check"></i>
+    <div>
+      <strong>Don't forget to schedule it!</strong> Encore Radio only plays
+      when something runs its commands. For hands-off after-hours music, add
+      two FPP Schedule entries: <strong>Encore Radio - Start</strong> at the
+      time it should begin, and <strong>Encore Radio - Stop</strong> at the
+      time it should end.
+    </div>
   </div>
 </div>
-<div id="er-schedule-stop-warning" class="alert alert-danger d-flex align-items-center gap-2 mb-3" role="alert" style="display:none;">
-  <i class="fas fa-fw fa-triangle-exclamation"></i>
-  <div>
-    <strong>No Stop is scheduled.</strong> You have an
-    <strong>Encore Radio - Start</strong> entry but no
-    <strong>Encore Radio - Stop</strong>. Encore Radio will keep playing until
-    something stops it &mdash; if that runs into your light show, both audio
-    streams play at the same time. Add an <strong>Encore Radio - Stop</strong>
-    entry at the end of your after-hours window.
+<div id="er-schedule-stop-warning" class="alert alert-danger mb-3" role="alert" style="display:none;">
+  <div class="d-flex align-items-center gap-2">
+    <i class="fas fa-fw fa-triangle-exclamation"></i>
+    <div>
+      <strong>No Stop is scheduled.</strong> You have an
+      <strong>Encore Radio - Start</strong> entry but no
+      <strong>Encore Radio - Stop</strong>. Encore Radio will keep playing until
+      something stops it &mdash; if that runs into your light show, both audio
+      streams play at the same time. Add an <strong>Encore Radio - Stop</strong>
+      entry at the end of your after-hours window.
+    </div>
   </div>
 </div>
 <script>
@@ -681,9 +691,15 @@ $premiumUnlocked = $trialSecondsRemaining > 0 || $hasLicenseKey;
                 in to SiriusXM, so enter your username and password and click
                 <strong>Save</strong> first.
               </p>
-              <div id="er-siriusxm-nowplaying" class="alert alert-secondary py-2 px-3 mt-2 mb-0 d-flex align-items-center gap-2" style="display:none;">
-                <i class="fas fa-fw fa-music"></i>
-                <span><span class="text-muted">Now playing:</span> <strong id="er-siriusxm-np-text"></strong></span>
+              <!-- d-flex on an inner wrapper, not the toggled outer div: Bootstrap's
+                   d-flex is display:flex !important and would override the JS
+                   box.style.display='none' below, leaving this line stuck on screen
+                   even when nothing is playing. See the schedule banners above. -->
+              <div id="er-siriusxm-nowplaying" class="alert alert-secondary py-2 px-3 mt-2 mb-0" style="display:none;">
+                <div class="d-flex align-items-center gap-2">
+                  <i class="fas fa-fw fa-music"></i>
+                  <span><span class="text-muted">Now playing:</span> <strong id="er-siriusxm-np-text"></strong></span>
+                </div>
               </div>
               </fieldset>
             </td>
