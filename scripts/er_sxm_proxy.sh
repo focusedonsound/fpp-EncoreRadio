@@ -35,6 +35,8 @@ CFG_FILE="${CFG_DIR}/encoreradio.json"
 STATE_DIR="/home/fpp/media/plugins/fpp-EncoreRadio/state"
 LOG_FILE="${MEDIADIR:-/home/fpp/media}/logs/plugin-fpp-EncoreRadio.log"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib_status.sh
+source "${HERE}/lib_status.sh"
 
 VENV_DIR="${CFG_DIR}/aiosxm-venv"
 PROXY_BIN="${VENV_DIR}/bin/aiosxm-proxy"
@@ -101,8 +103,18 @@ proxy_get() {
     curl -s -m "$tmax" "http://127.0.0.1:${PROXY_PORT}${path}"
 }
 
+# Last sign-in result for the plugin page (lib_status.sh). The username is
+# only stored as a short hash, to tell whether the note is about the login
+# that's on the page now.
+sxm_status() {
+    local user_hash
+    user_hash="$(printf '%s' "$(cfg username | tr -d '\r\n' | tr '[:upper:]' '[:lower:]')" | sha256sum | cut -c1-12)"
+    er_write_status sxm_login.json "userHash=${user_hash}" "$@"
+}
+
 do_ensure() {
     if [[ ! -x "$PROXY_BIN" ]]; then
+        sxm_status ok=false problem=not_installed
         log "ERROR: aiosxm not installed ($PROXY_BIN missing) - re-run the plugin install, or this box's architecture/Python is unsupported for SiriusXM."
         return 1
     fi
@@ -114,10 +126,12 @@ do_ensure() {
     password="$(cfg password | tr -d '\r\n')"
     if [[ -z "$username" || -z "$password" ]]; then
         log "ERROR: SiriusXM username/password not configured"
+        sxm_status ok=false problem=no_login
         return 1
     fi
 
     if is_running && port_listening; then
+        sxm_status ok=true
         return 0
     fi
     # Stale pid (process gone) or a half-up proxy - clean slate.
@@ -145,6 +159,7 @@ do_ensure() {
     for ((i = 0; i < 60; i++)); do
         if ! kill -0 "$pid" 2>/dev/null; then
             log "ERROR: aiosxm proxy exited during startup - check the SiriusXM username/password (see log above)"
+            sxm_status ok=false problem=login_failed
             rm -f "$PID_FILE"
             return 1
         fi
@@ -153,10 +168,12 @@ do_ensure() {
     done
     if ! port_listening; then
         log "ERROR: aiosxm proxy never opened port ${PROXY_PORT}"
+        sxm_status ok=false problem=no_start
         do_stop
         return 1
     fi
     log "aiosxm proxy listening on 127.0.0.1:${PROXY_PORT} (pid=$pid)"
+    sxm_status ok=true
     return 0
 }
 

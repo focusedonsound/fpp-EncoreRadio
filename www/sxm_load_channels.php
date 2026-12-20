@@ -15,6 +15,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
 }
 
 $stateFile = "/home/fpp/media/plugins/fpp-EncoreRadio/state/sxm_channels.json";
+$loginFile = "/home/fpp/media/plugins/fpp-EncoreRadio/state/sxm_login.json";
+@unlink($loginFile); // so a note left over from an older sign-in can't be reported as this one
 
 // Dispatch through FPP's own command API (executed by fppd as root) rather
 // than exec()'ing the fetch script from this unprivileged PHP-FPM process -
@@ -59,6 +61,9 @@ if ($httpCode !== 200) {
     exit;
 }
 
+$login = json_decode((string)@file_get_contents($loginFile), true);
+$login = is_array($login) ? $login : null;
+
 // Read back what the command wrote. It always writes an {"status":...} object,
 // ok or error - surface that straight to the UI.
 $raw = @file_get_contents($stateFile);
@@ -75,6 +80,7 @@ if (($data["status"] ?? "") !== "ok") {
     echo json_encode([
         "ok" => false,
         "error" => (string)($data["message"] ?? "Could not load channels."),
+        "login" => $login,
     ]);
     exit;
 }
@@ -84,4 +90,5 @@ echo json_encode([
     "count" => (int)($data["count"] ?? 0),
     "fetchedAt" => (int)($data["fetchedAt"] ?? 0),
     "channels" => is_array($data["channels"] ?? null) ? $data["channels"] : [],
+    "login" => $login,
 ]);

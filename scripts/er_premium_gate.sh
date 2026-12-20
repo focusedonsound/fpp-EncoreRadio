@@ -33,6 +33,8 @@ TRIAL_LIMIT_SECONDS=$((10 * 3600))
 
 # shellcheck source=lib_curl_secure.sh
 source "${HERE}/lib_curl_secure.sh"
+# shellcheck source=lib_status.sh
+source "${HERE}/lib_status.sh"
 
 ts() { date '+%Y-%m-%d %H:%M:%S'; }
 log() { echo "[$(ts)] [premium-gate] $*" >> "$LOG_FILE"; }
@@ -77,16 +79,22 @@ data = \"$(er_curl_cfg_escape "{\"key\":\"${LICENSE_KEY}\",\"hwid\":\"${hwid}\"}
         valid="$(python3 -c "import json; print(json.load(open('$resp_file')).get('valid', False))" 2>/dev/null)"
         if [[ "$valid" == "True" ]]; then
             log "License validated OK"
+            er_write_status license_status.json state=valid "keyTail=${LICENSE_KEY: -4}"
             return 0
         else
-            log "License server rejected key (not valid)"
+            local reason
+            reason="$(python3 -c "import json; print(json.load(open('$resp_file')).get('reason', ''))" 2>/dev/null)"
+            log "License server rejected key (not valid${reason:+: $reason})"
+            er_write_status license_status.json state=rejected "reason=${reason//[^a-z_]/}" "keyTail=${LICENSE_KEY: -4}"
             return 2
         fi
     elif [[ "$http_code" == "000" ]]; then
         log "WARNING: license server unreachable (network issue) - grace-period allow"
+        er_write_status license_status.json state=unreachable "keyTail=${LICENSE_KEY: -4}"
         return 0
     else
         log "License server returned HTTP $http_code - grace-period allow"
+        er_write_status license_status.json state=unreachable "keyTail=${LICENSE_KEY: -4}"
         return 0
     fi
 }

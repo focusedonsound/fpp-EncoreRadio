@@ -88,6 +88,18 @@ if (file_exists($sxmChannelsFile)) {
 }
 
 $hasLicenseKey = trim((string)$cfg["license"]["key"]) !== "";
+
+// Last results the root-side scripts left in state/ (scripts/lib_status.sh).
+// Each is only shown if it's about the key/login on the page right now.
+function erReadStatus($name) {
+  $j = json_decode((string)@file_get_contents(__DIR__ . "/../state/" . $name), true);
+  return is_array($j) ? $j : null;
+}
+$licenseStatus = erReadStatus("license_status.json");
+if ($licenseStatus && ($licenseStatus["keyTail"] ?? "") !== substr(trim((string)$cfg["license"]["key"]), -4)) $licenseStatus = null;
+$sxmLogin = erReadStatus("sxm_login.json");
+$sxmUserHash = substr(hash("sha256", strtolower(trim((string)$cfg["siriusxm"]["username"]))), 0, 12);
+if ($sxmLogin && ($sxmLogin["userHash"] ?? "") !== $sxmUserHash) $sxmLogin = null;
 $trialSecondsUsed = erLoadTrialSecondsUsed("/home/fpp/media/plugindata/fpp-EncoreRadio/trial_state.json");
 $trialSecondsRemaining = max(0, (10 * 3600) - $trialSecondsUsed);
 $trialHoursRemaining = round($trialSecondsRemaining / 3600, 1);
@@ -201,7 +213,8 @@ $premiumUnlocked = $trialSecondsRemaining > 0 || $hasLicenseKey;
 </style>
 
 <div class="d-flex justify-content-between align-items-center mb-2 er-page-header">
-  <h2 class="mb-0"><i class="fas fa-fw fa-broadcast-tower"></i> Encore Radio</h2>
+  <h2 class="mb-0"><i class="fas fa-fw fa-broadcast-tower"></i> Encore Radio
+    <span id="er-live-status" class="er-pill align-middle" style="font-size:.8rem; display:none;"></span></h2>
   <div class="d-flex align-items-center gap-2 er-link-row">
     <a href="https://github.com/focusedonsound/fpp-EncoreRadio"
        target="_blank" rel="noopener noreferrer"
@@ -583,6 +596,10 @@ $premiumUnlocked = $trialSecondsRemaining > 0 || $hasLicenseKey;
                       <button type="button" class="er-btn er-btn-secondary" onclick="erToggleSiriusxmPassword()"><i class="fas fa-fw fa-eye"></i> Show</button>
                     </div>
                   </td>
+                </tr>
+                <tr>
+                  <td class="py-1">Sign-in</td>
+                  <td class="py-1 small" id="er-siriusxm-login-status"></td>
                 </tr>
                 <tr>
                   <td class="py-1" style="vertical-align:top;">Browse Channels</td>
@@ -1031,7 +1048,8 @@ $premiumUnlocked = $trialSecondsRemaining > 0 || $hasLicenseKey;
         <tbody>
           <tr><td colspan="2" style="padding:8px;">
             <?php if ($hasLicenseKey): ?>
-              <p class="mb-0"><i class="fas fa-fw fa-circle-check" style="color:var(--bs-success, #198754);"></i> License key on file. Premium features (Pandora, Spotify, Source Rotation) are unlocked.</p>
+              <p class="mb-1">License key on file. Premium features (Pandora, SiriusXM, Spotify, Source Rotation) are unlocked.</p>
+              <p class="mb-0 small" id="er-license-status"></p>
             <?php else: ?>
               <p class="mb-0">
                 <strong><?php echo $trialHoursRemaining; ?> premium hours remaining</strong>
@@ -1044,11 +1062,15 @@ $premiumUnlocked = $trialSecondsRemaining > 0 || $hasLicenseKey;
           <tr>
             <td class="py-1 er-label-cell" style="padding:8px; width:160px;">License Key</td>
             <td class="py-1" style="padding:8px;">
-              <input type="text" class="form-control form-control-sm" name="license_key" style="max-width:320px;" value="<?php echo htmlspecialchars($cfg["license"]["key"]); ?>" />
+              <div class="d-flex gap-2 align-items-center">
+                <input type="password" class="form-control form-control-sm" name="license_key" id="er-license-key" style="max-width:320px;"
+                       autocomplete="off" spellcheck="false" value="<?php echo htmlspecialchars($cfg["license"]["key"]); ?>" />
+                <button type="button" class="er-btn er-btn-secondary" id="er-license-key-toggle" onclick="erToggleLicenseKey()"><i class="fas fa-fw fa-eye"></i> Show</button>
+              </div>
             </td>
           </tr>
           <tr><td colspan="2" style="padding:8px;">
-            <button type="button" class="er-btn" onclick="erSave()">
+            <button type="button" class="er-btn" onclick="erSaveKey()">
               <i class="fas fa-fw fa-floppy-disk"></i> Save Key
             </button>
             <?php if ($hasLicenseKey): ?>
@@ -1486,6 +1508,146 @@ $premiumUnlocked = $trialSecondsRemaining > 0 || $hasLicenseKey;
     el.type = (el.type === 'password') ? 'text' : 'password';
   }
 
+  // --- Connection / license status lines -------------------------------
+  const ER_LICENSE_STATUS = <?php echo json_encode($licenseStatus); ?>;
+  const ER_SXM_LOGIN = <?php echo json_encode($sxmLogin); ?>;
+  const ER_HAS_LICENSE_KEY = <?php echo $hasLicenseKey ? "true" : "false"; ?>;
+
+  function erWhen(at) {
+    if (!at) return '';
+    const d = new Date(at * 1000);
+    if (Date.now() - d.getTime() < 90 * 1000) return 'just now';
+    return d.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  }
+
+  // icon: 'ok' | 'bad' | 'warn' | 'wait' | ''
+  function erStatusLine(el, icon, text, when, action) {
+    if (!el) return;
+    const icons = {
+      ok: ['fa-circle-check', 'var(--bs-success, #198754)'],
+      bad: ['fa-circle-xmark', 'var(--bs-danger, #dc3545)'],
+      warn: ['fa-triangle-exclamation', 'var(--bs-warning, #ffc107)'],
+      wait: ['fa-circle-notch fa-spin', 'inherit'],
+    };
+    el.textContent = '';
+    if (icons[icon]) {
+      const i = document.createElement('i');
+      i.className = 'fas fa-fw ' + icons[icon][0];
+      i.style.color = icons[icon][1];
+      el.appendChild(i);
+      el.appendChild(document.createTextNode(' '));
+    }
+    el.appendChild(document.createTextNode(text));
+    if (when) {
+      const s = document.createElement('span');
+      s.className = 'text-muted';
+      s.textContent = ' (checked ' + when + ')';
+      el.appendChild(s);
+    }
+    if (action) {
+      el.appendChild(document.createTextNode(' '));
+      const a = document.createElement('a');
+      a.href = '#';
+      a.textContent = action.text;
+      a.addEventListener('click', function (e) { e.preventDefault(); action.run(); });
+      el.appendChild(a);
+    }
+  }
+
+  function erRenderLicenseStatus(s) {
+    const el = document.getElementById('er-license-status');
+    const again = { text: 'Check again', run: erCheckLicense };
+    if (!s) { erStatusLine(el, '', 'Not checked with the license server yet.', '', { text: 'Check now', run: erCheckLicense }); return; }
+    const when = erWhen(s.at);
+    if (s.state === 'valid') { erStatusLine(el, 'ok', 'Verified with the license server.', when, again); return; }
+    if (s.state === 'unreachable') {
+      erStatusLine(el, 'warn', "Couldn't reach the license server. Premium keeps working while it's out of reach.", when, again);
+      return;
+    }
+    const why = {
+      not_found: "The license server doesn't recognize this key. Check it for typos, or use \"Lost your key?\" below.",
+      inactive: 'This key has been turned off. Reply to your license email for help.',
+      expired: 'This key has expired.',
+      bound_to_other_device: 'This key is already in use on another device. Reply to your license email to move it to this one.',
+    }[s.reason] || 'The license server did not accept this key.';
+    erStatusLine(el, 'bad', why, when, again);
+  }
+
+  async function erCheckLicense() {
+    const el = document.getElementById('er-license-status');
+    erStatusLine(el, 'wait', 'Checking with the license server...');
+    try {
+      const res = await fetch(erUrl('license_check.php'), { method: 'POST', cache: 'no-store' });
+      const j = await erReadJson(res);
+      if (j && j.ok) { erRenderLicenseStatus(j.status); return; }
+      erStatusLine(el, 'warn', (j && (j.error || j.message)) || 'Could not check the key.', '', { text: 'Try again', run: erCheckLicense });
+    } catch (e) {
+      erStatusLine(el, 'warn', 'Could not check the key (network error).', '', { text: 'Try again', run: erCheckLicense });
+    }
+  }
+
+  async function erSaveKey() {
+    const typed = document.getElementById('er-license-key').value.trim();
+    const j = await erSave();
+    if (j.status !== 'OK') return;
+    if (!ER_HAS_LICENSE_KEY && typed) { location.reload(); return; } // first key: unlocks premium sections
+    if (typed) erCheckLicense();
+  }
+
+  function erToggleLicenseKey() {
+    const el = document.getElementById('er-license-key');
+    const btn = document.getElementById('er-license-key-toggle');
+    const show = el.type === 'password';
+    el.type = show ? 'text' : 'password';
+    btn.innerHTML = show ? '<i class="fas fa-fw fa-eye-slash"></i> Hide' : '<i class="fas fa-fw fa-eye"></i> Show';
+  }
+
+  function erRenderSiriusxmLogin(s) {
+    const el = document.getElementById('er-siriusxm-login-status');
+    if (!s) { erStatusLine(el, '', 'Not tested yet. Click "Connect & load channels" to test your login.'); return; }
+    if (s.ok) { erStatusLine(el, 'ok', 'Signed in to SiriusXM.', erWhen(s.at)); return; }
+    const why = {
+      login_failed: "SiriusXM didn't accept this username and password.",
+      no_login: 'Enter your SiriusXM username and password, then click Save.',
+      not_installed: "SiriusXM support isn't installed on this device. See the note above.",
+      no_start: "Couldn't start the SiriusXM connection. See the Encore Radio log.",
+    }[s.problem] || "Couldn't sign in to SiriusXM.";
+    erStatusLine(el, 'bad', why, erWhen(s.at));
+  }
+
+  // Next to the page title: is Encore Radio playing right now? Same source
+  // as FPP's top-bar icon (api.php headerIndicator).
+  async function erRefreshLiveStatus() {
+    const el = document.getElementById('er-live-status');
+    if (!el) return;
+    try {
+      const res = await fetch('/api/plugin/fpp-EncoreRadio/headerIndicator', { cache: 'no-store' });
+      const j = await res.json();
+      let text = 'Stopped', bg = 'var(--bs-secondary, #6c757d)';
+      if (j && j.visible && j.icon === 'fa-circle-notch') { text = 'Connecting...'; bg = 'var(--bs-info, #0dcaf0)'; }
+      else if (j && j.visible) {
+        const label = (j.tooltip || '').replace(/^Encore Radio: ?/, '').replace(/^Encore Radio Playing$/, '');
+        text = 'Playing' + (label ? ': ' + label : '');
+        bg = 'var(--bs-success, #198754)';
+      }
+      el.textContent = text;
+      el.title = text;
+      el.style.backgroundColor = bg;
+      el.style.display = '';
+    } catch (e) { /* leave the last state shown */ }
+  }
+
+  (function erInitStatusLines() {
+    erRenderSiriusxmLogin(ER_SXM_LOGIN);
+    if (ER_HAS_LICENSE_KEY) {
+      erRenderLicenseStatus(ER_LICENSE_STATUS);
+      // Re-check on page load unless it was checked in the last 10 minutes.
+      if (!ER_LICENSE_STATUS || Date.now() / 1000 - ER_LICENSE_STATUS.at > 600) erCheckLicense();
+    }
+    erRefreshLiveStatus();
+    setInterval(erRefreshLiveStatus, 15000);
+  })();
+
   function erToggleSiriusxmPassword() {
     const el = document.getElementById('er-siriusxm-password');
     if (el.value === '__unchanged__') el.value = '';
@@ -1509,8 +1671,10 @@ $premiumUnlocked = $trialSecondsRemaining > 0 || $hasLicenseKey;
       const j = await erReadJson(res);
       if (!j || !j.ok) {
         if (status) status.textContent = (j && j.error) ? j.error : 'Could not load channels.';
+        if (j && j.login) erRenderSiriusxmLogin(j.login);
         return;
       }
+      erRenderSiriusxmLogin(j.login || { ok: true, at: Date.now() / 1000 });
       erBuildSiriusxmOptions(j.channels || []);
       if (filter) filter.style.display = '';
       if (picker) picker.style.display = '';
@@ -1813,6 +1977,7 @@ $premiumUnlocked = $trialSecondsRemaining > 0 || $hasLicenseKey;
       return;
     }
     const result = await erCheckPlaybackState(true);
+    erRefreshLiveStatus();
     if (result.ok) {
       const label = result.indicator.tooltip ? result.indicator.tooltip.replace(/^Encore Radio: /, '') : '';
       erSetStatus(label ? ("Started: " + label) : "Started.");
@@ -1830,6 +1995,7 @@ $premiumUnlocked = $trialSecondsRemaining > 0 || $hasLicenseKey;
       return;
     }
     const result = await erCheckPlaybackState(false);
+    erRefreshLiveStatus();
     erSetStatus(result.ok ? "Stopped." : "Dispatched - stopping may still be finishing up.");
   }
 
