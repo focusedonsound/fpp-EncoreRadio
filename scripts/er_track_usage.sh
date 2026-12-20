@@ -18,6 +18,7 @@ STATE_DIR="/home/fpp/media/plugins/fpp-EncoreRadio/state"
 TRIAL_FILE="/home/fpp/media/plugindata/fpp-EncoreRadio/trial_state.json"
 LOG_FILE="${MEDIADIR:-/home/fpp/media}/logs/plugin-fpp-EncoreRadio.log"
 SESSION_FILE="${STATE_DIR}/premium_session_start"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 mkdir -p "$STATE_DIR" 2>/dev/null || true
 
@@ -46,20 +47,11 @@ case "${1:-}" in
         MAX_SESSION_SECONDS=$((14 * 3600))
         [[ "$ELAPSED" -gt "$MAX_SESSION_SECONDS" ]] && ELAPSED=$MAX_SESSION_SECONDS
 
-        NEW_TOTAL="$(python3 -c "
-import json
-try:
-    trial = json.load(open('$TRIAL_FILE'))
-except Exception:
-    trial = {}
-total = int(trial.get('trialSecondsUsed', 0)) + $ELAPSED
-trial['trialSecondsUsed'] = total
-tmp = '$TRIAL_FILE.tmp'
-json.dump(trial, open(tmp, 'w'), indent=2)
-import os
-os.replace(tmp, '$TRIAL_FILE')
-os.chmod('$TRIAL_FILE', 0o600)
-print(total)
+        NEW_TOTAL="$(PYTHONPATH="$HERE" PYTHONDONTWRITEBYTECODE=1 python3 -c "
+from er_json_store import update
+def change(trial):
+    trial['trialSecondsUsed'] = int(trial.get('trialSecondsUsed', 0)) + $ELAPSED
+print(update('$TRIAL_FILE', change)['trialSecondsUsed'])
 " 2>/dev/null)"
 
         log "Premium session ended: +${ELAPSED}s (total used: ${NEW_TOTAL}s)"

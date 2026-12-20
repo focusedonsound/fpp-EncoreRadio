@@ -33,6 +33,9 @@ source "${HERE}/lib_playback_schedule.sh"
 ts() { date '+%Y-%m-%d %H:%M:%S'; }
 log() { echo "[$(ts)] [fpp-cmd-start] $*" >> "$LOG_FILE"; }
 
+HEALED="$(python3 "${HERE}/er_json_store.py" heal "$CFG_FILE" 2>/dev/null || true)"
+[[ "$HEALED" == "restored" ]] && log "WARNING: settings file was damaged - restored the last good copy"
+
 if [[ ! -f "$CFG_FILE" ]]; then
     log "ERROR: config not found: $CFG_FILE"
     exit 1

@@ -161,36 +161,19 @@ er_set_customstream_active() {
     # writes into config, since customstream has no separate "which one is
     # active" field of its own to key off).
     #
-    # This runs as root (fppd runs Commands as root), but the config is
-    # owned by fpp - the web UI (www/index.php, save.php, api.php) runs as
-    # fpp and must keep being able to read and write it. The replacement
-    # file therefore takes over the existing file's owner and mode instead
-    # of ending up root:root 0600, which locks the UI out of the config.
+    # Runs as root (fppd runs Commands as root) - er_json_store.py keeps the
+    # config owned by fpp so the web UI can still read it.
     # Unchanged entries skip the write entirely.
-    ENTRY_JSON="$1" python3 -c "
+    ENTRY_JSON="$1" PYTHONPATH="$HERE" PYTHONDONTWRITEBYTECODE=1 python3 -c "
 import json, os
+from er_json_store import update
 entry = json.loads(os.environ['ENTRY_JSON'])
-try:    cfg = json.load(open('$CFG_FILE'))
-except: cfg = {}
-cs = cfg.setdefault('customstream', {})
 name, url = entry.get('name', ''), entry.get('streamUrl', '')
+try:    cs = json.load(open('$CFG_FILE')).get('customstream', {})
+except Exception: cs = {}
 if cs.get('name') == name and cs.get('streamUrl') == url:
     raise SystemExit(0)
-cs['name'] = name
-cs['streamUrl'] = url
-try:
-    st = os.stat('$CFG_FILE')
-    owner, mode = (st.st_uid, st.st_gid), st.st_mode & 0o777
-except OSError:
-    owner, mode = None, 0o600
-tmp = '$CFG_FILE.tmp'
-with open(tmp, 'w') as f:
-    json.dump(cfg, f, indent=2)
-    f.write('\n')
-os.chmod(tmp, mode)
-if owner is not None:
-    os.chown(tmp, *owner)
-os.replace(tmp, '$CFG_FILE')
+update('$CFG_FILE', lambda cfg: cfg.setdefault('customstream', {}).update(name=name, streamUrl=url))
 " 2>/dev/null
 }
 

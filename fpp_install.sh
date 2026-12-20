@@ -631,6 +631,19 @@ seed_default_config_if_missing() {
     log "Migrated existing config from ${OLD_CFG_FILE} to ${CFG_FILE}"
   fi
 
+  # Repair before anything else touches it: restore a damaged config from its
+  # last good copy, or with no copy to restore, set it aside so the default
+  # below can take its place (reinstalling is the way out of that state).
+  local here healed
+  here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  healed="$(python3 "${here}/scripts/er_json_store.py" heal "$CFG_FILE" 2>/dev/null || true)"
+  if [[ "$healed" == "restored" ]]; then
+    log "WARNING: config was damaged - restored the last good copy"
+  elif [[ "$healed" == "damaged" ]]; then
+    mv "$CFG_FILE" "${CFG_FILE}.damaged-$(date +%s)"
+    log "WARNING: config was damaged with no backup - set it aside and starting fresh"
+  fi
+
   if [[ ! -f "$CFG_FILE" ]]; then
     cat > "$CFG_FILE" <<'EOF'
 {
@@ -717,11 +730,14 @@ except Exception:
   chown fpp:fpp "$TRIAL_FILE" 2>/dev/null || true
   chmod 600 "$TRIAL_FILE" || true
 
-  python3 -c "
+  # Never rewrite the live config in place: an interrupted write would leave
+  # it empty and lose every setting. Only written at all if there's something
+  # to strip.
+  PYTHONPATH="${here}/scripts" PYTHONDONTWRITEBYTECODE=1 python3 -c "
 import json
-cfg = json.load(open('$CFG_FILE'))
-cfg.get('license', {}).pop('trialSecondsUsed', None)
-json.dump(cfg, open('$CFG_FILE', 'w'), indent=2)
+from er_json_store import update
+if 'trialSecondsUsed' in json.load(open('$CFG_FILE')).get('license', {}):
+    update('$CFG_FILE', lambda cfg: cfg['license'].pop('trialSecondsUsed', None))
 " 2>/dev/null || true
   chown fpp:fpp "$CFG_FILE" 2>/dev/null || true
   chmod 600 "$CFG_FILE" || true

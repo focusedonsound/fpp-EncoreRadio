@@ -18,7 +18,7 @@ define("ER_SPOTIFY_FIXED_REDIRECT_URI", "https://encoreradio-license.nscilingo.w
 $configFile = "/home/fpp/media/plugindata/fpp-EncoreRadio/encoreradio.json";
 $cfg = [];
 if (file_exists($configFile)) {
-  $j = json_decode(@file_get_contents($configFile), true);
+  $j = json_decode((string)@file_get_contents($configFile), true);
   if (is_array($j)) $cfg = $j;
 }
 $clientId = trim((string)($cfg["spotify"]["clientId"] ?? ""));

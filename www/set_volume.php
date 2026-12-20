@@ -29,29 +29,27 @@ if ($volume > 100) $volume = 100;
 // whole form) - it doesn't by itself prevent the read-then-write race
 // against a concurrent save.php (dragging the slider while Save is also
 // in flight). The lock below is what actually closes that.
+$cfg = [];
+$state = erConfigRead($configFile, $cfg);
+if ($state !== 'ok' && $state !== 'missing') {
+    echo json_encode(['ok' => false, 'error' => erConfigErrorMessage($state)]);
+    exit;
+}
 $lock = erConfigLockAuto($configFile);
 
 $cfg = [];
-if (file_exists($configFile)) {
-    $j = json_decode(@file_get_contents($configFile), true);
-    if (is_array($j)) $cfg = $j;
+$state = erConfigTryRead($configFile, $cfg);
+if ($state !== 'ok' && $state !== 'missing') {
+    echo json_encode(['ok' => false, 'error' => erConfigErrorMessage($state)]);
+    exit;
 }
 $cfg['volume'] = $volume;
 
-$tmp = $configFile . '.tmp';
-$data = json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n";
-if (@file_put_contents($tmp, $data) === false) {
+if (!erConfigWrite($configFile, $cfg)) {
     erConfigUnlock($lock);
-    echo json_encode(['ok' => false, 'error' => "Failed to write temp config: $tmp"]);
+    echo json_encode(['ok' => false, 'error' => "Failed to write config file: $configFile"]);
     exit;
 }
-if (!@rename($tmp, $configFile)) {
-    @unlink($tmp);
-    erConfigUnlock($lock);
-    echo json_encode(['ok' => false, 'error' => "Failed to replace config file: $configFile"]);
-    exit;
-}
-@chmod($configFile, 0600);
 erConfigUnlock($lock);
 
 // Apply live if something's currently playing (issue #4 - the slider

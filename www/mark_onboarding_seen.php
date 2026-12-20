@@ -12,23 +12,23 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 
 $configFile = "/home/fpp/media/plugindata/fpp-EncoreRadio/encoreradio.json";
 require_once __DIR__ . "/er_config_lock.php";
+$cfg = [];
+erConfigRead($configFile, $cfg);
 $lock = erConfigLockAuto($configFile);
 
 $cfg = [];
-if (file_exists($configFile)) {
-  $j = json_decode(@file_get_contents($configFile), true);
-  if (is_array($j)) $cfg = $j;
+$state = erConfigTryRead($configFile, $cfg);
+if ($state !== "ok" && $state !== "missing") {
+  echo json_encode(["status" => "ERROR", "message" => erConfigErrorMessage($state)]);
+  exit;
 }
 $cfg["ui"]["onboardingSeen"] = true;
 
-$tmp = $configFile . ".tmp";
-if (@file_put_contents($tmp, json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n") === false
-    || !@rename($tmp, $configFile)) {
+if (!erConfigWrite($configFile, $cfg)) {
   erConfigUnlock($lock);
   echo json_encode(["status" => "ERROR", "message" => "Failed to save"]);
   exit;
 }
-@chmod($configFile, 0600);
 erConfigUnlock($lock);
 
 echo json_encode(["status" => "OK"]);

@@ -1,7 +1,9 @@
 <?php
 $configFile = "/home/fpp/media/plugindata/fpp-EncoreRadio/encoreradio.json";
 
-function erLoadConfig($path) {
+require_once __DIR__ . "/er_config_lock.php";
+
+function erLoadConfig($path, &$state) {
   $cfg = [
     "source" => "",
     "relay" => ["port" => 8123],
@@ -18,11 +20,9 @@ function erLoadConfig($path) {
     "license" => ["key" => ""],
     "ui" => ["onboardingSeen" => false, "onboardingTourEnabled" => true],
   ];
-  if (file_exists($path)) {
-    $j = json_decode(@file_get_contents($path), true);
-    if (is_array($j)) $cfg = array_replace_recursive($cfg, $j);
-  }
-  return $cfg;
+  $stored = [];
+  $state = erConfigRead($path, $stored);
+  return array_replace_recursive($cfg, $stored);
 }
 
 // Trial-hour tracking lives in its own file, separate from settings - see
@@ -58,7 +58,10 @@ function erLoadAAStatus() {
   return ["installed" => true, "slots" => is_array($j) ? $j : []];
 }
 
-$cfg = erLoadConfig($configFile);
+$configState = "";
+$cfg = erLoadConfig($configFile, $configState);
+$configError = ($configState === "ok" || $configState === "missing") ? "" : erConfigErrorMessage($configState);
+if ($configError !== "") $cfg["ui"]["onboardingSeen"] = true; // no walkthrough over an error
 $aaStatus = erLoadAAStatus();
 $aaSlots = $aaStatus["slots"];
 $aaInstalled = $aaStatus["installed"];
@@ -364,8 +367,15 @@ $premiumUnlocked = $trialSecondsRemaining > 0 || $hasLicenseKey;
   below and get started, nothing to sign up for first.
 </p>
 
+<?php if ($configError !== ""): ?>
+<div id="er-config-error" class="alert alert-danger">
+  <i class="fas fa-fw fa-triangle-exclamation"></i>
+  <strong>Settings not shown.</strong> <?php echo htmlspecialchars($configError); ?>
+</div>
+<?php endif; ?>
+
 <form id="erForm" onsubmit="return false;">
-<fieldset id="er-gate">
+<fieldset id="er-gate"<?php echo $configError !== "" ? " disabled" : ""; ?>>
 
   <div id="er-unsaved-banner" class="alert alert-warning py-2 px-3 mb-3" style="display:none;">
     <i class="fas fa-fw fa-triangle-exclamation"></i> You have un-saved changes.
@@ -1041,6 +1051,10 @@ $premiumUnlocked = $trialSecondsRemaining > 0 || $hasLicenseKey;
             <button type="button" class="er-btn" onclick="erSave()">
               <i class="fas fa-fw fa-floppy-disk"></i> Save Key
             </button>
+            <?php if ($hasLicenseKey): ?>
+              <button type="button" class="er-btn" onclick="erRemoveKey()">Remove Key</button>
+            <?php endif; ?>
+            <a class="small ms-2" href="https://encoreradio-license.nscilingo.workers.dev/recover" target="_blank" rel="noopener">Lost your key?</a>
             <p class="small text-muted mt-2 mb-0">
               Paste your license key here once you have one.
               <i class="fas fa-fw fa-bell"></i>
@@ -1681,12 +1695,19 @@ $premiumUnlocked = $trialSecondsRemaining > 0 || $hasLicenseKey;
     ev.stopPropagation();
   }
 
-  async function erSave() {
+  async function erRemoveKey() {
+    if (!confirm('Remove the license key from this device?')) return;
+    const j = await erSave({ license_remove: '1' });
+    if (j.status === 'OK') location.reload();
+  }
+
+  async function erSave(extra) {
     erSetStatus("Saving...");
     document.getElementById('er-rotation-json').value = JSON.stringify(erRotationEntries);
     document.getElementById('er-customstream-saved-json').value = JSON.stringify(erCustomstreamSaved);
     const form = document.getElementById('erForm');
     const fd = new FormData(form);
+    Object.entries(extra || {}).forEach(function (kv) { fd.set(kv[0], kv[1]); });
     const res = await fetch(erUrl('save.php'), { method: 'POST', body: fd, cache: 'no-store' });
     const j = await erReadJson(res);
     erSetStatus(j.message || j.status || "OK");

@@ -21,7 +21,7 @@ function erRespond($status, $results, $message = "") {
 
 $cfg = [];
 if (file_exists($configFile)) {
-  $j = json_decode(@file_get_contents($configFile), true);
+  $j = json_decode((string)@file_get_contents($configFile), true);
   if (is_array($j)) $cfg = $j;
 }
 $refreshToken = trim((string)($cfg["spotify"]["refreshToken"] ?? ""));

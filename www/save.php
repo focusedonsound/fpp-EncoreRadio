@@ -68,6 +68,12 @@ if (!is_writable($dir)) {
   erRespond(false, "Config directory not writable: $dir");
 }
 
+// Before the lock (a repair needs it). Never save on top of settings that
+// exist but couldn't be read - that's how a license key gets wiped.
+$stored = [];
+$state = erConfigRead($configFile, $stored);
+if ($state !== "ok" && $state !== "missing") erRespond(false, erConfigErrorMessage($state));
+
 // Held across the whole read-merge-write below (not just the final
 // rename) - this form has ~a dozen independent $_POST fields merged into
 // $cfg one at a time, and any of save.php's own early erRespond() exits
@@ -76,10 +82,10 @@ if (!is_writable($dir)) {
 $lock = erConfigLockAuto($configFile);
 
 $cfg = erDefaultConfig();
-if (file_exists($configFile)) {
-  $j = json_decode(@file_get_contents($configFile), true);
-  if (is_array($j)) $cfg = array_replace_recursive($cfg, $j);
-}
+$stored = [];
+$state = erConfigTryRead($configFile, $stored);
+if ($state !== "ok" && $state !== "missing") erRespond(false, erConfigErrorMessage($state));
+$cfg = array_replace_recursive($cfg, $stored);
 
 // License - processed first so a freshly-pasted key can unlock premium
 // fields later in this same request, not just after a reload. Key is
@@ -89,7 +95,15 @@ if (file_exists($configFile)) {
 // emails - moved out of the plugin entirely, onto the license server's
 // own website; the plugin never collects or transmits it. See
 // er_premium_gate.sh for the matching trial-gate logic this mirrors.)
-$cfg["license"]["key"] = erStripCrlf(trim((string)($_POST["license_key"] ?? $cfg["license"]["key"])));
+// A blank key never erases a saved one (a page opened before the key was
+// entered would otherwise wipe it on its next Save) - removing a key is its
+// own explicit button.
+$postedKey = erStripCrlf(trim((string)($_POST["license_key"] ?? "")));
+if (($_POST["license_remove"] ?? "") === "1") {
+  $cfg["license"]["key"] = "";
+} elseif ($postedKey !== "") {
+  $cfg["license"]["key"] = $postedKey;
+}
 
 // Pandora/Spotify/Rotation (premium) are unlocked by the free trial
 // (while it has hours left) or an existing license key - never by
@@ -110,7 +124,9 @@ function erTrialSecondsRemaining() {
 }
 $premiumUnlocked = erTrialSecondsRemaining() > 0 || $cfg["license"]["key"] !== "";
 
-$source = trim((string)($_POST["source"] ?? ""));
+// Absent when no radio is picked or the picked one is greyed out - keep what
+// was saved rather than clearing it.
+$source = trim((string)($_POST["source"] ?? $cfg["source"]));
 if (!in_array($source, ["", "customstream", "netshare", "tunein", "pandora", "siriusxm", "spotify"], true)) {
   erRespond(false, "Invalid source: $source");
 }
@@ -363,19 +379,10 @@ if (isset($_POST["announce_times"])) {
   $cfg["announce"]["times"] = array_values(array_unique($times));
 }
 
-// Atomic write
-$tmp = $configFile . ".tmp";
-$data = json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n";
-if (@file_put_contents($tmp, $data) === false) {
+if (!erConfigWrite($configFile, $cfg)) {
   erConfigUnlock($lock);
-  erRespond(false, "Failed to write temp config: $tmp");
+  erRespond(false, "Failed to write config file: $configFile");
 }
-if (!@rename($tmp, $configFile)) {
-  @unlink($tmp);
-  erConfigUnlock($lock);
-  erRespond(false, "Failed to replace config file: $configFile");
-}
-@chmod($configFile, 0600);
 // Released explicitly here rather than left to the shutdown-function
 // backstop - the Spotify-sync dispatch just below is a network call
 // (loopback, but still a round trip) and must not hold the config lock
